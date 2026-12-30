@@ -188,6 +188,7 @@ export class LedgerService {
     reference: string;
     amountAtomic: string;
     expiresAt?: Date;
+    respectBuckets?: boolean;
   }) {
     this.assets.require(input.assetId);
     const amountAtomic = parseAtomicAmount(input.amountAtomic).toString();
@@ -205,6 +206,8 @@ export class LedgerService {
       reference: input.reference,
       amountAtomic,
       expiresAt: input.expiresAt?.toISOString() ?? null,
+      // Only when set, so digests of earlier reservations stay the same.
+      ...(input.respectBuckets ? { respectBuckets: true } : {}),
     });
     return this.store.reserve({ ...input, amountAtomic, requestDigest });
   }

@@ -56,6 +56,8 @@ const envSchema = z
     LIVE_TRANSFERS_ENABLED: featureFlag,
     FEATURE_AGENT_EXECUTION: featureFlag,
     AI_CFO_PROVIDER: z.enum(['mock', 'deepseek']).default('mock'),
+    // ADR-0028: who reads bill photos. Real bills only reach DeepSeek when this says so.
+    AI_BILL_READER: z.enum(['mock', 'deepseek']).default('mock'),
     FEATURE_PAYROLL_BATCH_PAYOUT: featureFlag,
     FEATURE_MULTI_TENANT_BILLING: disabled,
     CELO_VAULT_ENABLED: featureFlag,
@@ -69,6 +71,22 @@ const envSchema = z
     ),
     CELO_VAULT_FACTORY: optionalEvmAddress,
     CELO_USDC_ADDRESS: optionalEvmAddress,
+    // ADR-0031: agent purchases use the seeded mock vendor unless x402 is chosen.
+    AGENT_VENDOR: z.enum(['mock', 'x402']).default('mock'),
+    // Signed payments travel in headers: https only, plain http just for a loopback test seller.
+    X402_VENDOR_URL: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      serviceUrl(['https:', 'http:'])
+        .refine((value) => {
+          const url = new URL(value);
+          return (
+            url.protocol === 'https:' ||
+            ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+          );
+        }, 'x402 seller must use https')
+        .optional(),
+    ),
+    X402_VENDOR_PAY_TO: optionalEvmAddress,
     VAULT_AGENT_PRIVATE_KEY: z.preprocess(
       (value) => (value === '' ? undefined : value),
       z
@@ -104,6 +122,10 @@ const envSchema = z
     GAS_USDC_TOPUP_ATOMIC: wei('500000'),
     GAS_USDC_ORG_DAILY_CAP_ATOMIC: wei('2000000'),
     GAS_USDC_DAILY_CAP_ATOMIC: wei('20000000'),
+    // ADR-0032: naira on-ramp into the pay vault; caps are USDC atomic units per UTC day.
+    RAMP_PROVIDER: z.enum(['off', 'mock']).default('off'),
+    RAMP_DAILY_CAP_ATOMIC: wei('1000000000'),
+    RAMP_PLATFORM_DAILY_CAP_ATOMIC: wei('10000000000'),
     // ADR-0026: Chainalysis Sanctions Oracle stopped updating in March 2026.
     // Set SANCTIONS_API_URL to opt in to an HTTPS sanctions screening API, or
     // override SANCTIONS_ORACLE_ADDRESS / SANCTIONS_ORACLE_RPC_URL for another contract.
@@ -199,6 +221,28 @@ const envSchema = z
           'Gas settings need min < top-up <= per-business daily cap <= global daily cap',
       });
     }
+    if (value.RAMP_DAILY_CAP_ATOMIC > value.RAMP_PLATFORM_DAILY_CAP_ATOMIC) {
+      context.addIssue({
+        code: 'custom',
+        path: ['RAMP_DAILY_CAP_ATOMIC'],
+        message: 'A business on-ramp cap cannot exceed the platform cap',
+      });
+    }
+    if (
+      value.AGENT_VENDOR === 'x402' &&
+      (!value.X402_VENDOR_URL ||
+        !value.X402_VENDOR_PAY_TO ||
+        !value.CELO_USDC_ADDRESS ||
+        !value.CELO_RPC_URL ||
+        value.CELO_CHAIN_ID !== 11_142_220)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['AGENT_VENDOR'],
+        message:
+          'x402 needs X402_VENDOR_URL, X402_VENDOR_PAY_TO, CELO_USDC_ADDRESS, CELO_RPC_URL and Celo Sepolia (11142220)',
+      });
+    }
     if (
       value.AGENT_FEE_CURRENCY === 'USDC' &&
       (!value.CELO_USDC_FEE_ADAPTER || !value.CELO_USDC_ADDRESS)
@@ -266,6 +310,17 @@ const envSchema = z
         code: 'custom',
         path: ['AI_CFO_PROVIDER'],
         message: 'DeepSeek CFO requires a server API key',
+      });
+    }
+    if (
+      value.AI_BILL_READER === 'deepseek' &&
+      (!value.DEEPSEEK_API_KEY || !value.CFO_LOG_SIGNING_KEY)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['AI_BILL_READER'],
+        message:
+          'DeepSeek bill reading requires DEEPSEEK_API_KEY and CFO_LOG_SIGNING_KEY',
       });
     }
     if (value.AI_CFO_PROVIDER === 'deepseek' && !value.CFO_LOG_SIGNING_KEY) {

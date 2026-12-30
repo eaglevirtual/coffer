@@ -475,6 +475,7 @@ const cashForecastSchema = z
                 inflowAtomic: atomicString,
                 outflowAtomic: atomicString,
                 netAtomic: atomicString,
+                closingAtomic: atomicString.nullable(),
               })
               .strict(),
           ),
@@ -482,6 +483,9 @@ const cashForecastSchema = z
           outflowAtomic: atomicString,
           netAtomic: atomicString,
           undatedOutflowAtomic: atomicString,
+          openingAtomic: atomicString.nullable(),
+          floorAtomic: atomicString.nullable(),
+          floorBreachDate: z.string().nullable(),
         })
         .strict(),
     ),
@@ -541,7 +545,8 @@ const offerSchema = z
     organizationId: z.uuid(),
     agentId: z.uuid(),
     vendorId: z.string(),
-    externalOfferId: z.uuid(),
+    // A UUID from the mock vendor, a digest of the seller's 402 for x402 (ADR-0031).
+    externalOfferId: z.string().regex(/^([0-9a-f-]{36}|[0-9a-f]{64})$/),
     serviceCode: z.string(),
     requestDigest: z.string().regex(/^[a-f0-9]{64}$/),
     offerDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -554,6 +559,15 @@ const offerSchema = z
         documentCount: z.number().int(),
         classificationProfile: z.enum(["standard", "financial"]),
         deliverable: z.literal("classification-labels"),
+        x402: z
+          .object({
+            resource: z.string(),
+            payTo: z.string(),
+            asset: z.string(),
+            maxTimeoutSeconds: z.number().int(),
+          })
+          .strict()
+          .optional(),
       })
       .strict(),
     expiresAt: z.iso.datetime(),
@@ -588,6 +602,7 @@ const purchaseSchema = z
     status: z.enum([
       "CLAIMED",
       "AWAITING_APPROVAL",
+      "PAYMENT_PENDING",
       "COMPLETED",
       "DENIED",
       "FAILED",
@@ -595,6 +610,7 @@ const purchaseSchema = z
     requestDigest: z.string().regex(/^[a-f0-9]{64}$/),
     failureCode: z.string().nullable(),
     mockPaymentReference: z.string().nullable(),
+    paymentTxHash: z.string().nullable(),
     deliverable: z.record(z.string(), z.unknown()).nullable(),
     completedAt: z.iso.datetime().nullable(),
     version: z.number().int(),
@@ -603,6 +619,15 @@ const purchaseSchema = z
 const purchaseWithProposalSchema = purchaseSchema.extend({
   financialProposal: financialProposalSchema.nullable(),
 });
+const agentWalletSchema = z
+  .object({
+    vendor: z.enum(["mock", "x402"]),
+    address: z.string().nullable(),
+    asset: z.string().nullable(),
+    balanceAtomic: z.string().regex(/^\d+$/).nullable(),
+  })
+  .strict();
+export type AgentWallet = z.infer<typeof agentWalletSchema>;
 const agentWorkspaceSchema = z
   .object({
     executionEnabled: z.boolean(),
@@ -1104,7 +1129,174 @@ const payableInvoiceSchema = z
 export type VaultOverview = z.infer<typeof vaultOverviewSchema>;
 export type VaultPayee = z.infer<typeof payeeSchema>;
 export type VendorBill = z.infer<typeof vendorBillSchema>;
+const billIntakeSchema = z
+  .object({
+    documentSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    extracted: z
+      .object({
+        vendorRef: z.string(),
+        payeeAddress: z
+          .string()
+          .regex(/^0x[0-9a-f]{40}$/)
+          .nullable(),
+        amountAtomic: z.string().regex(/^[1-9][0-9]*$/),
+        dueAt: z.string().nullable(),
+        invoiceNumber: z.string().nullable(),
+      })
+      .strict(),
+    flags: z.array(
+      z.enum([
+        "DUPLICATE_DOCUMENT",
+        "POSSIBLE_DUPLICATE",
+        "UNUSUAL_AMOUNT",
+        "NEW_PAYEE",
+        "PAYEE_ADDRESS_CHANGED",
+        "ADDRESS_MISSING",
+      ]),
+    ),
+    provider: z.string(),
+    model: z.string(),
+    attestationStatus: z.literal("NOT_REQUESTED"),
+    logSequence: z.number().int(),
+  })
+  .strict();
+export type BillIntake = z.infer<typeof billIntakeSchema>;
+const invoiceDraftSchema = z
+  .object({
+    currency: z.string(),
+    customer: z
+      .object({ displayName: z.string(), email: z.string().optional() })
+      .strict(),
+    lineItems: z
+      .array(
+        z
+          .object({
+            description: z.string(),
+            amountAtomic: z.string().regex(/^[1-9][0-9]*$/),
+          })
+          .strict(),
+      )
+      .min(1),
+    dueDate: z.string().nullable(),
+    provider: z.string(),
+    model: z.string(),
+    attestationStatus: z.literal("NOT_REQUESTED"),
+    draftId: z.uuid(),
+    logSequence: z.number().int(),
+  })
+  .strict();
+export type InvoiceDraft = z.infer<typeof invoiceDraftSchema>;
+const invoiceRemindersSchema = z.array(
+  z
+    .object({
+      kind: z.enum(["DUE_SOON", "DUE_TODAY", "OVERDUE"]),
+      recipientEmail: z.string(),
+      channel: z.string(),
+      sentAt: z.string(),
+    })
+    .strict(),
+);
+export type InvoiceReminder = z.infer<typeof invoiceRemindersSchema>[number];
+const treasuryBucketsSchema = z
+  .object({
+    accountId: z.uuid(),
+    assetId: z.string(),
+    postedAtomic: atomicString,
+    reservedAtomic: atomicString,
+    bucketedAtomic: atomicString,
+    reserveFloorAtomic: atomicString,
+    operatingAtomic: atomicString,
+    buckets: z.array(
+      z
+        .object({
+          code: z.string(),
+          name: z.string(),
+          amountAtomic: atomicString,
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type TreasuryBuckets = z.infer<typeof treasuryBucketsSchema>;
+const weeklyReportSchema = z
+  .object({
+    report: z
+      .object({
+        weekStart: z.string(),
+        payload: z.object({
+          weekStart: z.string(),
+          forecast: z
+            .object({
+              assets: z.array(
+                z
+                  .object({
+                    assetId: z.string(),
+                    inflowAtomic: z.string(),
+                    outflowAtomic: z.string(),
+                    netAtomic: z.string(),
+                    // Reports written before ADR-0030 have no floor.
+                    floorBreachDate: z.string().nullable().optional(),
+                  })
+                  .passthrough(),
+              ),
+            })
+            .passthrough(),
+          overdueInvoices: z.object({
+            count: z.number().int(),
+            byAsset: z.array(
+              z.object({ assetId: z.string(), amountAtomic: z.string() }),
+            ),
+          }),
+          billsWaitingOnOwner: z.number().int(),
+          remindersLastWeek: z.number().int(),
+        }),
+        createdAt: z.string(),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type WeeklyReport = NonNullable<
+  z.infer<typeof weeklyReportSchema>["report"]
+>;
 export type VaultInvoice = z.infer<typeof vaultInvoiceSchema>;
+
+// ADR-0032: naira on-ramp into the bound vault.
+const rampOrderSchema = z
+  .object({
+    id: z.string().uuid(),
+    provider: z.string(),
+    status: z.enum([
+      "QUOTED",
+      "AWAITING_FIAT",
+      "PROCESSING",
+      "DELIVERED",
+      "FAILED",
+      "EXPIRED",
+      "MISMATCH",
+    ]),
+    fiatCurrency: z.literal("NGN"),
+    fiatAmountMinor: z.string().regex(/^\d+$/),
+    usdcAtomic: z.string().regex(/^\d+$/),
+    destination: evmAddressSchema,
+    quoteExpiresAt: z.string().datetime(),
+    confirmedAt: z.string().datetime().nullable(),
+    instructions: z.record(z.string(), z.string()).nullable(),
+    txHash: z.string().nullable(),
+    failureCode: z.string().nullable(),
+  })
+  .strict();
+const rampOrdersSchema = z
+  .object({
+    provider: z.string(),
+    dailyCapAtomic: z.string().regex(/^\d+$/),
+    usedTodayAtomic: z.string().regex(/^\d+$/),
+    remainingTodayAtomic: z.string().regex(/^\d+$/),
+    orders: z.array(rampOrderSchema),
+  })
+  .strict();
+export type RampOrder = z.infer<typeof rampOrderSchema>;
+export type RampOrders = z.infer<typeof rampOrdersSchema>;
 export type PayableInvoice = z.infer<typeof payableInvoiceSchema>;
 export type CreateBillInput = {
   vendorRef: string;
@@ -1159,7 +1351,9 @@ async function request<T>(
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("accept", "application/json");
-  if (init.body) headers.set("content-type", "application/json");
+  // FormData sets its own multipart boundary.
+  if (init.body && !(init.body instanceof FormData))
+    headers.set("content-type", "application/json");
   if (useCsrf) {
     const token = csrfToken();
     if (!token) throw new ApiError(401, "UNAUTHORIZED");
@@ -1325,6 +1519,22 @@ export const cofferApi = {
       publicPaymentSchema,
       { method: "POST" },
     ),
+  treasuryBuckets: (organizationId: string, accountId: string) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/treasury/buckets?accountId=${encodeURIComponent(accountId)}`,
+      treasuryBucketsSchema,
+    ),
+  setTreasuryBucket: (
+    organizationId: string,
+    code: string,
+    input: { accountId: string; name: string; amountAtomic: string },
+  ) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/treasury/buckets/${encodeURIComponent(code)}`,
+      treasuryBucketsSchema,
+      { method: "PUT", body: JSON.stringify(input) },
+      true,
+    ),
   treasuryWorkspace: (organizationId: string) =>
     request(
       `/v1/orgs/${encodeURIComponent(organizationId)}/treasury`,
@@ -1432,10 +1642,36 @@ export const cofferApi = {
       { method: "POST" },
       true,
     ),
+  latestWeeklyReport: (organizationId: string) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/ai/cfo/reports/latest`,
+      weeklyReportSchema,
+    ),
+  /** ADR-0029: an unverified draft from one sentence; creates nothing. */
+  draftInvoiceFromText: (
+    organizationId: string,
+    input: { text: string; currency: string },
+  ) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/invoices/draft-from-text`,
+      invoiceDraftSchema,
+      { method: "POST", body: JSON.stringify(input) },
+      true,
+    ),
+  invoiceReminders: (organizationId: string, invoiceId: string) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/invoices/${encodeURIComponent(invoiceId)}/reminders`,
+      invoiceRemindersSchema,
+    ),
   cfoLog: (organizationId: string) =>
     request(
       `/v1/orgs/${encodeURIComponent(organizationId)}/ai/cfo/log`,
       cfoLogSchema,
+    ),
+  agentWallet: (organizationId: string) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/agent-wallet`,
+      agentWalletSchema,
     ),
   agentWorkspace: (organizationId: string) =>
     request(
@@ -1673,6 +1909,17 @@ export const cofferApi = {
       `/v1/orgs/${encodeURIComponent(organizationId)}/vault/bills`,
       z.array(vendorBillSchema),
     ),
+  /** ADR-0028: an unverified reading of a bill photo; books nothing. */
+  readBillImage: (organizationId: string, image: File) => {
+    const body = new FormData();
+    body.append("image", image);
+    return request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/vault/bills/intake`,
+      billIntakeSchema,
+      { method: "POST", body },
+      true,
+    );
+  },
   createVendorBill: (
     organizationId: string,
     input: CreateBillInput,
@@ -1700,6 +1947,28 @@ export const cofferApi = {
       `/v1/orgs/${encodeURIComponent(organizationId)}/vault/bills/${encodeURIComponent(billId)}/reconcile`,
       queuedSchema,
       { method: "POST" },
+      true,
+    ),
+  rampOrders: (organizationId: string) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/vault/ramp/orders`,
+      rampOrdersSchema,
+    ),
+  rampQuote: (organizationId: string, fiatAmountMinor: string) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/vault/ramp/quotes`,
+      rampOrderSchema,
+      {
+        method: "POST",
+        body: JSON.stringify({ fiatCurrency: "NGN", fiatAmountMinor }),
+      },
+      true,
+    ),
+  rampOrder: (organizationId: string, quoteId: string) =>
+    request(
+      `/v1/orgs/${encodeURIComponent(organizationId)}/vault/ramp/orders`,
+      rampOrderSchema,
+      { method: "POST", body: JSON.stringify({ quoteId }) },
       true,
     ),
 };

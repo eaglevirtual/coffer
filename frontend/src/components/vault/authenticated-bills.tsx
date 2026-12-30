@@ -10,12 +10,14 @@ import {
 import { useAuth } from "@/components/auth/auth-provider";
 import { Icon } from "@/components/coffer/icon";
 import { StateToast } from "@/components/ui/state-toast";
+import { RampPanel } from "@/components/vault/ramp-panel";
 import { formatAtomic, parseAtomic } from "@/lib/atomic";
 import {
   ApiError,
   cofferApi,
   type VaultOverview,
   type VaultPayee,
+  type BillIntake,
   type VendorBill,
 } from "@/lib/coffer-api";
 import {
@@ -188,6 +190,12 @@ export function AuthenticatedBills() {
             symbol={symbol}
             run={run}
           />
+          {organizationId && (
+            <RampPanel
+              organizationId={organizationId}
+              canManage={canManageVault(role)}
+            />
+          )}
           {canWriteBills(role) && (
             <BillForm
               organizationId={organizationId}
@@ -576,8 +584,35 @@ function BillForm({
   const [amount, setAmount] = useState("");
   const [dueAt, setDueAt] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [flags, setFlags] = useState<BillIntake["flags"] | null>(null);
+  // An address the AI filled in must be checked by a person before it can be sent.
+  const [aiAddress, setAiAddress] = useState<string | null>(null);
+  const [addressChecked, setAddressChecked] = useState(false);
+  const needsAddressCheck = aiAddress !== null && address === aiAddress;
   // Same key for retries of one submission, so a lost response can't create the bill twice.
   const idempotencyKey = useRef(crypto.randomUUID());
+
+  // ADR-0028: fills the form from a photo. The person still checks it and presses "Add bill".
+  const readPhoto = () => {
+    if (!file) return;
+    void run(async () => {
+      const reading = await cofferApi.readBillImage(organizationId, file);
+      setVendorRef(reading.extracted.vendorRef);
+      setAddress(reading.extracted.payeeAddress ?? "");
+      setAiAddress(reading.extracted.payeeAddress);
+      setAddressChecked(false);
+      // No thousands separators: the amount field is parsed by parseAtomic.
+      setAmount(
+        formatAtomic(reading.extracted.amountAtomic, decimals).replaceAll(
+          ",",
+          "",
+        ),
+      );
+      setDueAt(reading.extracted.dueAt?.slice(0, 10) ?? "");
+      setFlags(reading.flags);
+      return "Read by AI. Check every field against the bill before adding it.";
+    });
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -585,6 +620,10 @@ function BillForm({
       if (!isAddress(address))
         throw new Error("Enter the supplier's 0x payout address.");
       if (!file) throw new Error("Attach the supplier's invoice.");
+      if (needsAddressCheck && !addressChecked)
+        throw new Error(
+          "Confirm you checked the AI-read payout address against the bill.",
+        );
       const { bill } = await cofferApi.createVendorBill(
         organizationId,
         {
@@ -602,6 +641,9 @@ function BillForm({
       setAmount("");
       setDueAt("");
       setFile(null);
+      setFlags(null);
+      setAiAddress(null);
+      setAddressChecked(false);
       return bill.status === "HELD"
         ? "Held: this supplier's payout address changed. The owner must confirm it with the supplier."
         : "Bill added. The agent will book it on the vault.";
@@ -658,14 +700,51 @@ function BillForm({
             <input
               required
               type="file"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                setFile(e.target.files?.[0] ?? null);
+                setFlags(null);
+              }}
             />
             <small>
-              Only its fingerprint (sha256) is stored; the file stays on your
-              device.
+              Only its fingerprint (sha256) is stored. Reading it with AI sends
+              the image to the bill reader; it is not kept.
             </small>
           </label>
         </div>
+        {file?.type.startsWith("image/") && (
+          <button
+            className="button"
+            type="button"
+            onClick={readPhoto}
+            disabled={busy}
+          >
+            Read the photo with AI
+          </button>
+        )}
+        {flags && (
+          <div role="status" aria-label="AI reading checks">
+            <strong>AI suggestion, not verified.</strong>
+            {flags.length ? (
+              <ul>
+                {flags.map((flag) => (
+                  <li key={flag}>{intakeFlagLabel[flag]}</li>
+                ))}
+              </ul>
+            ) : (
+              <p>No duplicate, unusual amount or payee change found.</p>
+            )}
+          </div>
+        )}
+        {needsAddressCheck && (
+          <label>
+            <input
+              type="checkbox"
+              checked={addressChecked}
+              onChange={(e) => setAddressChecked(e.target.checked)}
+            />{" "}
+            I checked every character of this payout address against the bill
+          </label>
+        )}
         <button className="button dark" type="submit" disabled={busy}>
           Add bill
         </button>
@@ -673,6 +752,16 @@ function BillForm({
     </section>
   );
 }
+
+const intakeFlagLabel: Record<BillIntake["flags"][number], string> = {
+  DUPLICATE_DOCUMENT: "This exact file was already added as a bill.",
+  POSSIBLE_DUPLICATE: "Same supplier and amount as a bill in the last 60 days.",
+  UNUSUAL_AMOUNT: "More than 3 times this supplier's usual amount.",
+  NEW_PAYEE: "New supplier: the first payment needs the owner.",
+  PAYEE_ADDRESS_CHANGED:
+    "Payout address differs from the one on file. Confirm it with the supplier by phone.",
+  ADDRESS_MISSING: "No payout address found on the bill. Enter it yourself.",
+};
 
 function BillsTable({
   overview,
@@ -902,7 +991,9 @@ function PayeesTable({
                     </>
                   )}
                   {payee.screening.map((finding) => (
-                    <span key={`${finding.level}:${finding.counterparty ?? ""}`}>
+                    <span
+                      key={`${finding.level}:${finding.counterparty ?? ""}`}
+                    >
                       <br />
                       <span className="badge danger">
                         {finding.level === "STOP"

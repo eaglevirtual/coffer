@@ -2522,6 +2522,62 @@
         ]
       }
     },
+    "/v1/orgs/{orgId}/invoices/draft-from-text": {
+      "post": {
+        "operationId": "Invoice.draftFromText",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "text",
+                  "currency"
+                ],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "currency": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "coffer_session": []
+          }
+        ],
+        "summary": "Draft invoice fields from one sentence; an unverified proposal that creates nothing (ADR-0029)",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
     "/v1/orgs/{orgId}/invoices/{invoiceId}": {
       "get": {
         "operationId": "Invoice.get",
@@ -3095,6 +3151,82 @@
           }
         ],
         "summary": "Edit a draft invoice and replace changed line items",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/invoices/{invoiceId}/reminders": {
+      "get": {
+        "operationId": "Invoice.reminders",
+        "parameters": [
+          {
+            "name": "invoiceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "recipientEmail",
+                      "channel",
+                      "sentAt"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "DUE_SOON",
+                          "DUE_TODAY",
+                          "OVERDUE"
+                        ]
+                      },
+                      "recipientEmail": {
+                        "type": "string",
+                        "format": "email"
+                      },
+                      "channel": {
+                        "type": "string"
+                      },
+                      "sentAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "coffer_session": []
+          }
+        ],
+        "summary": "Reminders recorded for an invoice; channel \"mock\" means nothing was sent (ADR-0029)",
         "tags": [
           "invoices"
         ]
@@ -4646,6 +4778,64 @@
         ]
       }
     },
+    "/v1/orgs/{orgId}/ai/cfo/reports/latest": {
+      "get": {
+        "operationId": "Automation.latestReport",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "report"
+                  ],
+                  "properties": {
+                    "report": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": false,
+                      "required": [
+                        "weekStart",
+                        "payload",
+                        "createdAt"
+                      ],
+                      "properties": {
+                        "weekStart": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "payload": {
+                          "type": "object"
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "coffer_session": []
+          }
+        ],
+        "summary": "The latest Monday CFO report, also signed into the CFO log (ADR-0029)",
+        "tags": [
+          "automation"
+        ]
+      }
+    },
     "/v1/orgs/{orgId}/ai/cfo/proposals": {
       "post": {
         "operationId": "Automation.createCfo",
@@ -4926,7 +5116,10 @@
                           "inflowAtomic",
                           "outflowAtomic",
                           "netAtomic",
-                          "undatedOutflowAtomic"
+                          "undatedOutflowAtomic",
+                          "openingAtomic",
+                          "floorAtomic",
+                          "floorBreachDate"
                         ],
                         "properties": {
                           "assetId": {
@@ -4941,7 +5134,8 @@
                                 "date",
                                 "inflowAtomic",
                                 "outflowAtomic",
-                                "netAtomic"
+                                "netAtomic",
+                                "closingAtomic"
                               ],
                               "properties": {
                                 "date": {
@@ -4958,6 +5152,13 @@
                                 },
                                 "netAtomic": {
                                   "type": "string",
+                                  "pattern": "^-?[0-9]+$"
+                                },
+                                "closingAtomic": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
                                   "pattern": "^-?[0-9]+$"
                                 }
                               }
@@ -4978,6 +5179,27 @@
                           "undatedOutflowAtomic": {
                             "type": "string",
                             "pattern": "^-?[0-9]+$"
+                          },
+                          "openingAtomic": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^-?[0-9]+$"
+                          },
+                          "floorAtomic": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^-?[0-9]+$"
+                          },
+                          "floorBreachDate": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date"
                           }
                         }
                       }
@@ -5497,7 +5719,11 @@
                               "PROPOSAL",
                               "DECISION",
                               "AGENT_DECISION",
-                              "FORECAST"
+                              "FORECAST",
+                              "BILL_INTAKE",
+                              "INVOICE_DRAFT",
+                              "WEEKLY_REPORT",
+                              "TREASURY_BUCKET"
                             ]
                           },
                           "entityId": {
@@ -6078,6 +6304,67 @@
         ]
       }
     },
+    "/v1/orgs/{orgId}/agent-wallet": {
+      "get": {
+        "operationId": "Automation.agentWallet",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "vendor",
+                    "address",
+                    "asset",
+                    "balanceAtomic"
+                  ],
+                  "properties": {
+                    "vendor": {
+                      "type": "string",
+                      "enum": [
+                        "mock",
+                        "x402"
+                      ]
+                    },
+                    "address": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "asset": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "balanceAtomic": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "coffer_session": []
+          }
+        ],
+        "summary": "Read the agent wallet that pays x402 sellers and its USDC float",
+        "tags": [
+          "automation"
+        ]
+      }
+    },
     "/v1/orgs/{orgId}/agent-workspace": {
       "get": {
         "operationId": "Automation.agentWorkspace",
@@ -6336,6 +6623,7 @@
                           "requestDigest",
                           "failureCode",
                           "mockPaymentReference",
+                          "paymentTxHash",
                           "deliverable",
                           "completedAt",
                           "version",
@@ -6370,6 +6658,7 @@
                             "enum": [
                               "CLAIMED",
                               "AWAITING_APPROVAL",
+                              "PAYMENT_PENDING",
                               "COMPLETED",
                               "DENIED",
                               "FAILED"
@@ -6385,6 +6674,12 @@
                             ]
                           },
                           "mockPaymentReference": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "paymentTxHash": {
                             "type": [
                               "string",
                               "null"
@@ -6938,6 +7233,7 @@
                     "requestDigest",
                     "failureCode",
                     "mockPaymentReference",
+                    "paymentTxHash",
                     "deliverable",
                     "completedAt",
                     "version"
@@ -6971,6 +7267,7 @@
                       "enum": [
                         "CLAIMED",
                         "AWAITING_APPROVAL",
+                        "PAYMENT_PENDING",
                         "COMPLETED",
                         "DENIED",
                         "FAILED"
@@ -6986,6 +7283,12 @@
                       ]
                     },
                     "mockPaymentReference": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "paymentTxHash": {
                       "type": [
                         "string",
                         "null"
@@ -7056,6 +7359,7 @@
                     "requestDigest",
                     "failureCode",
                     "mockPaymentReference",
+                    "paymentTxHash",
                     "deliverable",
                     "completedAt",
                     "version"
@@ -7089,6 +7393,7 @@
                       "enum": [
                         "CLAIMED",
                         "AWAITING_APPROVAL",
+                        "PAYMENT_PENDING",
                         "COMPLETED",
                         "DENIED",
                         "FAILED"
@@ -7104,6 +7409,12 @@
                       ]
                     },
                     "mockPaymentReference": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "paymentTxHash": {
                       "type": [
                         "string",
                         "null"
@@ -7319,6 +7630,7 @@
                     "requestDigest",
                     "failureCode",
                     "mockPaymentReference",
+                    "paymentTxHash",
                     "deliverable",
                     "completedAt",
                     "version"
@@ -7352,6 +7664,7 @@
                       "enum": [
                         "CLAIMED",
                         "AWAITING_APPROVAL",
+                        "PAYMENT_PENDING",
                         "COMPLETED",
                         "DENIED",
                         "FAILED"
@@ -7367,6 +7680,12 @@
                       ]
                     },
                     "mockPaymentReference": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "paymentTxHash": {
                       "type": [
                         "string",
                         "null"
@@ -7403,6 +7722,563 @@
         "summary": "Revalidate approval and complete mock vendor fulfillment",
         "tags": [
           "automation"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/ramp/quotes": {
+      "post": {
+        "operationId": "Vault.rampQuote",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Quote naira into USDC for the bound vault (ADR-0032)",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/ramp/orders": {
+      "post": {
+        "operationId": "Vault.rampOrder",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Confirm a quote within the daily on-ramp caps",
+        "tags": [
+          "vault"
+        ]
+      },
+      "get": {
+        "operationId": "Vault.rampOrders",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "On-ramp orders and today's remaining cap",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault": {
+      "get": {
+        "operationId": "Vault.overview",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Vault binding and what an owner needs to create one",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/binding": {
+      "post": {
+        "operationId": "Vault.bind",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Bind a factory vault, proven by its owner wallet's signature",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/payees": {
+      "get": {
+        "operationId": "Vault.payees",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Payees, their pinning status and open sanctions findings",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/payees/{payeeId}/confirm-address": {
+      "post": {
+        "operationId": "Vault.confirmAddress",
+        "parameters": [
+          {
+            "name": "payeeId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Owner confirms a changed payout address after checking with the supplier",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/bills": {
+      "get": {
+        "operationId": "Vault.bills",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Vendor bills paid from the vault",
+        "tags": [
+          "vault"
+        ]
+      },
+      "post": {
+        "operationId": "Vault.createBill",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Add a vendor bill; a changed payee address is held for the owner",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/bills/intake": {
+      "post": {
+        "operationId": "Vault.readBill",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Read a bill photo into an unverified, checked proposal; books nothing (ADR-0028)",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/bills/{billId}/refresh": {
+      "post": {
+        "operationId": "Vault.refresh",
+        "parameters": [
+          {
+            "name": "billId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Re-check a bill against the chain",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/invoices": {
+      "get": {
+        "operationId": "Vault.invoices",
+        "parameters": [
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Invoices booked on the vault and their on-chain state",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/invoices/{vaultInvoiceId}/reconcile": {
+      "post": {
+        "operationId": "Vault.reconcileInvoice",
+        "parameters": [
+          {
+            "name": "vaultInvoiceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Operator: resolve an UNKNOWN vault invoice by letting the chain decide",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/vault/bills/{billId}/reconcile": {
+      "post": {
+        "operationId": "Vault.reconcile",
+        "parameters": [
+          {
+            "name": "billId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "orgId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Operator: resolve an UNKNOWN bill by letting the chain decide",
+        "tags": [
+          "vault"
+        ]
+      }
+    },
+    "/v1/public/invoices/{publicToken}/vault": {
+      "get": {
+        "operationId": "PublicVaultInvoice.vault",
+        "parameters": [
+          {
+            "name": "publicToken",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "What a wallet needs to pay this invoice into the business vault",
+        "tags": [
+          "public-invoices"
         ]
       }
     },
@@ -8797,406 +9673,6 @@
         ]
       }
     },
-    "/v1/orgs/{orgId}/vault": {
-      "get": {
-        "operationId": "Vault.overview",
-        "parameters": [
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Vault binding and what an owner needs to create one",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/orgs/{orgId}/vault/binding": {
-      "post": {
-        "operationId": "Vault.bind",
-        "parameters": [
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Bind a factory vault, proven by its owner wallet's signature",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/orgs/{orgId}/vault/payees": {
-      "get": {
-        "operationId": "Vault.payees",
-        "parameters": [
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Payees, their pinning status and open sanctions findings",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/orgs/{orgId}/vault/payees/{payeeId}/confirm-address": {
-      "post": {
-        "operationId": "Vault.confirmAddress",
-        "parameters": [
-          {
-            "name": "payeeId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Owner confirms a changed payout address after checking with the supplier",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/orgs/{orgId}/vault/bills": {
-      "get": {
-        "operationId": "Vault.bills",
-        "parameters": [
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Vendor bills paid from the vault",
-        "tags": [
-          "vault"
-        ]
-      },
-      "post": {
-        "operationId": "Vault.createBill",
-        "parameters": [
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Add a vendor bill; a changed payee address is held for the owner",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/orgs/{orgId}/vault/bills/{billId}/refresh": {
-      "post": {
-        "operationId": "Vault.refresh",
-        "parameters": [
-          {
-            "name": "billId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Re-check a bill against the chain",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/orgs/{orgId}/vault/invoices": {
-      "get": {
-        "operationId": "Vault.invoices",
-        "parameters": [
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Invoices booked on the vault and their on-chain state",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/orgs/{orgId}/vault/invoices/{vaultInvoiceId}/reconcile": {
-      "post": {
-        "operationId": "Vault.reconcileInvoice",
-        "parameters": [
-          {
-            "name": "vaultInvoiceId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Operator: resolve an UNKNOWN vault invoice by letting the chain decide",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/orgs/{orgId}/vault/bills/{billId}/reconcile": {
-      "post": {
-        "operationId": "Vault.reconcile",
-        "parameters": [
-          {
-            "name": "billId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "orgId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          }
-        ],
-        "summary": "Operator: resolve an UNKNOWN bill by letting the chain decide",
-        "tags": [
-          "vault"
-        ]
-      }
-    },
-    "/v1/public/invoices/{publicToken}/vault": {
-      "get": {
-        "operationId": "PublicVaultInvoice.vault",
-        "parameters": [
-          {
-            "name": "publicToken",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "What a wallet needs to pay this invoice into the business vault",
-        "tags": [
-          "public-invoices"
-        ]
-      }
-    },
     "/v1/orgs/{orgId}/audit": {
       "get": {
         "operationId": "Operations.audit",
@@ -10095,6 +10571,225 @@
         "summary": "Queue a safe recheck of an existing uncertain payment",
         "tags": [
           "operations"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/treasury/buckets": {
+      "get": {
+        "operationId": "TreasuryWorkflow.bucketSummary",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "accountId",
+                    "assetId",
+                    "postedAtomic",
+                    "reservedAtomic",
+                    "bucketedAtomic",
+                    "reserveFloorAtomic",
+                    "operatingAtomic",
+                    "buckets"
+                  ],
+                  "properties": {
+                    "accountId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "assetId": {
+                      "type": "string"
+                    },
+                    "postedAtomic": {
+                      "type": "string"
+                    },
+                    "reservedAtomic": {
+                      "type": "string"
+                    },
+                    "bucketedAtomic": {
+                      "type": "string"
+                    },
+                    "reserveFloorAtomic": {
+                      "type": "string"
+                    },
+                    "operatingAtomic": {
+                      "type": "string",
+                      "pattern": "^-?[0-9]+$"
+                    },
+                    "buckets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "code",
+                          "name",
+                          "amountAtomic"
+                        ],
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "amountAtomic": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "coffer_session": []
+          }
+        ],
+        "summary": "Read the treasury buckets and operating money of a cash account",
+        "tags": [
+          "treasury"
+        ]
+      }
+    },
+    "/v1/orgs/{orgId}/treasury/buckets/{code}": {
+      "put": {
+        "operationId": "TreasuryWorkflow.setBucket",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "accountId",
+                  "name",
+                  "amountAtomic"
+                ],
+                "properties": {
+                  "accountId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "amountAtomic": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,77})$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "accountId",
+                    "assetId",
+                    "postedAtomic",
+                    "reservedAtomic",
+                    "bucketedAtomic",
+                    "reserveFloorAtomic",
+                    "operatingAtomic",
+                    "buckets"
+                  ],
+                  "properties": {
+                    "accountId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "assetId": {
+                      "type": "string"
+                    },
+                    "postedAtomic": {
+                      "type": "string"
+                    },
+                    "reservedAtomic": {
+                      "type": "string"
+                    },
+                    "bucketedAtomic": {
+                      "type": "string"
+                    },
+                    "reserveFloorAtomic": {
+                      "type": "string"
+                    },
+                    "operatingAtomic": {
+                      "type": "string",
+                      "pattern": "^-?[0-9]+$"
+                    },
+                    "buckets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "code",
+                          "name",
+                          "amountAtomic"
+                        ],
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "amountAtomic": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "coffer_session": []
+          }
+        ],
+        "summary": "Set a treasury bucket (RESERVE is the floor); 0 removes it",
+        "tags": [
+          "treasury"
         ]
       }
     },

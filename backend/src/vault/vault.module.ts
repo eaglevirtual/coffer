@@ -1,3 +1,8 @@
+import {
+  BILL_READER,
+  DeepSeekBillReader,
+  MockBillReader,
+} from './bill-intake.js';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
 import { ConfigModule } from '../config/config.module.js';
@@ -8,6 +13,7 @@ import { TreasuryModule } from '../treasury/treasury.module.js';
 import { AGENT_SIGNER, LocalKeystoreSigner } from './agent-keys.js';
 import { AgentNonces } from './agent-nonce.js';
 import { GasTopUps } from './gas-topup.js';
+import { MockRampProvider, RAMP_PROVIDER, RampService } from './ramp.js';
 import { PrismaVaultStore } from './prisma-vault.store.js';
 import {
   PayeeScreening,
@@ -33,6 +39,14 @@ import { VAULT_STORE } from './vault.types.js';
   ],
   controllers: [VaultController, PublicVaultInvoiceController],
   providers: [
+    {
+      provide: BILL_READER,
+      inject: [APP_ENVIRONMENT],
+      useFactory: (env: AppEnvironment) =>
+        env.AI_BILL_READER === 'deepseek'
+          ? new DeepSeekBillReader(env)
+          : new MockBillReader(),
+    },
     PrismaVaultStore,
     { provide: VAULT_STORE, useExisting: PrismaVaultStore },
     {
@@ -67,7 +81,14 @@ import { VAULT_STORE } from './vault.types.js';
     PayeeScreening,
     VaultService,
     VaultOutboxProcessor,
+    {
+      provide: RAMP_PROVIDER,
+      inject: [APP_ENVIRONMENT],
+      useFactory: (env: AppEnvironment) =>
+        env.RAMP_PROVIDER === 'mock' ? new MockRampProvider() : null,
+    },
+    RampService,
   ],
-  exports: [VaultOutboxProcessor, VaultService, VAULT_CHAIN],
+  exports: [VaultOutboxProcessor, VaultService, VAULT_CHAIN, AGENT_SIGNER],
 })
 export class VaultModule {}

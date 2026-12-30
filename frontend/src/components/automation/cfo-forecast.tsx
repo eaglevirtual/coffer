@@ -8,6 +8,7 @@ import {
   cofferApi,
   type CashForecast,
   type CfoLog,
+  type WeeklyReport,
 } from "@/lib/coffer-api";
 import { formatAtomic } from "@/lib/atomic";
 
@@ -33,8 +34,20 @@ export function CfoForecast({
 }) {
   const [forecast, setForecast] = useState<CashForecast | null>(null);
   const [log, setLog] = useState<CfoLog | null>(null);
+  const [report, setReport] = useState<WeeklyReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    cofferApi
+      .latestWeeklyReport(organizationId)
+      .then((result) => active && setReport(result.report))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [organizationId]);
 
   useEffect(() => {
     if (!canReadLog) return;
@@ -77,6 +90,32 @@ export function CfoForecast({
         )}
       </div>
       <StateToast id="cfo-forecast-error" message={error} />
+      {report && (
+        <div aria-label="Monday CFO report" role="region">
+          <strong>Monday report · week of {report.weekStart}</strong>
+          <ul>
+            {report.payload.forecast.assets.map((asset) => (
+              <li key={asset.assetId}>
+                {asset.assetId}: next 7 days net {amount(asset.netAtomic)}
+                {asset.floorBreachDate &&
+                  ` · cash falls into the buckets on ${asset.floorBreachDate}`}
+              </li>
+            ))}
+            <li>
+              Overdue invoices: {report.payload.overdueInvoices.count}
+              {report.payload.overdueInvoices.byAsset.map(
+                (row) => ` · ${amount(row.amountAtomic)} ${row.assetId}`,
+              )}
+            </li>
+            <li>
+              Bills waiting on the owner: {report.payload.billsWaitingOnOwner}
+            </li>
+            <li>
+              Reminders recorded last week: {report.payload.remindersLastWeek}
+            </li>
+          </ul>
+        </div>
+      )}
       {log && verdict && (
         <p className="api-empty" data-testid="cfo-log-status">
           {!verdict.ok
@@ -100,6 +139,13 @@ export function CfoForecast({
               {asset.assetId}: net {amount(asset.netAtomic)}
               {asset.undatedOutflowAtomic !== "0" &&
                 `, plus ${amount(asset.undatedOutflowAtomic)} in bills with no due date`}
+              {asset.floorBreachDate && (
+                <strong data-testid="floor-breach">
+                  {" "}
+                  · Cash falls below the {amount(asset.floorAtomic ?? "0")} set
+                  aside in buckets on {asset.floorBreachDate}
+                </strong>
+              )}
             </caption>
             <thead>
               <tr>
@@ -107,6 +153,7 @@ export function CfoForecast({
                 <th scope="col">In</th>
                 <th scope="col">Out</th>
                 <th scope="col">Net</th>
+                {asset.openingAtomic !== null && <th scope="col">Closing</th>}
               </tr>
             </thead>
             <tbody>
@@ -116,6 +163,9 @@ export function CfoForecast({
                   <td>{amount(day.inflowAtomic)}</td>
                   <td>{amount(day.outflowAtomic)}</td>
                   <td>{amount(day.netAtomic)}</td>
+                  {day.closingAtomic !== null && (
+                    <td>{amount(day.closingAtomic)}</td>
+                  )}
                 </tr>
               ))}
             </tbody>

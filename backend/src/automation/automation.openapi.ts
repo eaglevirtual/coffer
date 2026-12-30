@@ -149,6 +149,7 @@ export const cfoWorkspaceSchema: SchemaObject = {
 const hex = { type: 'string', pattern: '^0x[0-9a-fA-F]+$' } as const;
 
 const atomic = { type: 'string', pattern: '^-?[0-9]+$' } as const;
+const nullableAtomic = { ...atomic, nullable: true } as const;
 
 export const cashForecastSchema: SchemaObject = {
   type: 'object',
@@ -177,6 +178,9 @@ export const cashForecastSchema: SchemaObject = {
           'outflowAtomic',
           'netAtomic',
           'undatedOutflowAtomic',
+          'openingAtomic',
+          'floorAtomic',
+          'floorBreachDate',
         ],
         properties: {
           assetId: { type: 'string' },
@@ -185,12 +189,19 @@ export const cashForecastSchema: SchemaObject = {
             items: {
               type: 'object',
               additionalProperties: false,
-              required: ['date', 'inflowAtomic', 'outflowAtomic', 'netAtomic'],
+              required: [
+                'date',
+                'inflowAtomic',
+                'outflowAtomic',
+                'netAtomic',
+                'closingAtomic',
+              ],
               properties: {
                 date: { type: 'string', format: 'date' },
                 inflowAtomic: atomic,
                 outflowAtomic: atomic,
                 netAtomic: atomic,
+                closingAtomic: nullableAtomic,
               },
             },
           },
@@ -198,6 +209,9 @@ export const cashForecastSchema: SchemaObject = {
           outflowAtomic: atomic,
           netAtomic: atomic,
           undatedOutflowAtomic: atomic,
+          openingAtomic: nullableAtomic,
+          floorAtomic: nullableAtomic,
+          floorBreachDate: { type: 'string', format: 'date', nullable: true },
         },
       },
     },
@@ -258,7 +272,16 @@ export const cfoLogSchema: SchemaObject = {
           sequence: { type: 'integer', minimum: 1 },
           kind: {
             type: 'string',
-            enum: ['PROPOSAL', 'DECISION', 'AGENT_DECISION', 'FORECAST'],
+            enum: [
+              'PROPOSAL',
+              'DECISION',
+              'AGENT_DECISION',
+              'FORECAST',
+              'BILL_INTAKE',
+              'INVOICE_DRAFT',
+              'WEEKLY_REPORT',
+              'TREASURY_BUCKET',
+            ],
           },
           entityId: { type: 'string' },
           payload: { type: 'object' },
@@ -379,6 +402,7 @@ export const purchaseSchema: SchemaObject = {
     'requestDigest',
     'failureCode',
     'mockPaymentReference',
+    'paymentTxHash',
     'deliverable',
     'completedAt',
     'version',
@@ -391,11 +415,19 @@ export const purchaseSchema: SchemaObject = {
     financialProposalId: { type: 'string', format: 'uuid', nullable: true },
     status: {
       type: 'string',
-      enum: ['CLAIMED', 'AWAITING_APPROVAL', 'COMPLETED', 'DENIED', 'FAILED'],
+      enum: [
+        'CLAIMED',
+        'AWAITING_APPROVAL',
+        'PAYMENT_PENDING',
+        'COMPLETED',
+        'DENIED',
+        'FAILED',
+      ],
     },
     requestDigest: { type: 'string' },
     failureCode: { type: 'string', nullable: true },
     mockPaymentReference: { type: 'string', nullable: true },
+    paymentTxHash: { type: 'string', nullable: true },
     deliverable: { type: 'object', additionalProperties: true, nullable: true },
     completedAt: { type: 'string', format: 'date-time', nullable: true },
     version: { type: 'integer' },

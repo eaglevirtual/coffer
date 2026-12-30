@@ -1,5 +1,16 @@
+import {
+  INVOICE_DRAFTER,
+  toInvoiceDraft,
+  type InvoiceDrafter,
+} from './invoice-draft.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import {
   AssetRegistry,
   AssetRegistryError,
@@ -23,8 +34,67 @@ export class InvoiceService {
     @Inject(INVOICE_STORE) private readonly store: InvoiceStore,
     @Inject(AssetRegistry) private readonly assets: AssetRegistry,
     @Optional() @Inject('INVOICE_CLOCK') now?: () => Date,
+    @Optional()
+    @Inject(INVOICE_DRAFTER)
+    private readonly drafter: InvoiceDrafter | null = null,
   ) {
     this.now = now ?? (() => new Date());
+  }
+
+  /** ADR-0029: reminders recorded for an invoice this business owns. */
+  async reminders(organizationId: string, invoiceId: string) {
+    await this.get(organizationId, invoiceId);
+    return this.store.reminders(organizationId, invoiceId);
+  }
+
+  /** ADR-0029: one sentence to a draft proposal. Creates nothing; the person saves and issues it. */
+  async draftFromText(
+    organizationId: string,
+    actorUserId: string,
+    input: { text: string; currency: string },
+  ) {
+    if (!this.drafter)
+      throw new ServiceUnavailableException(
+        'Invoice drafting is not configured',
+      );
+    this.requireAsset(input.currency);
+    const asset = this.assets.require(input.currency);
+    let reading: Awaited<ReturnType<InvoiceDrafter['draft']>>;
+    try {
+      reading = await this.drafter.draft(input.text);
+    } catch {
+      throw new ServiceUnavailableException(
+        'The invoice drafter did not answer',
+      );
+    }
+    const draft = toInvoiceDraft(reading.output, asset.decimals);
+    if (!draft)
+      throw new UnprocessableEntityException(
+        'The sentence could not be drafted reliably',
+      );
+    const proposal = {
+      currency: input.currency,
+      ...draft,
+      provider: this.drafter.provider,
+      model: this.drafter.model,
+      attestationStatus: 'NOT_REQUESTED' as const,
+    };
+    // The log is append-only, so it must hold no personal data: no sentence (not even a hash a
+    // guess could reverse), no customer name or email, no line descriptions. Amounts only.
+    const draftId = randomUUID();
+    const entry = await this.store.logInvoiceDraft(organizationId, {
+      draftId,
+      currency: input.currency,
+      lineAmountsAtomic: draft.lineItems.map((item) => item.amountAtomic),
+      dueDate: draft.dueDate,
+      customerEmailFound: 'email' in draft.customer,
+      provider: proposal.provider,
+      model: proposal.model,
+      attestationStatus: proposal.attestationStatus,
+      providerRequestId: reading.id ?? null,
+      requestedBy: actorUserId,
+    });
+    return { ...proposal, draftId, logSequence: entry.sequence };
   }
 
   async create(

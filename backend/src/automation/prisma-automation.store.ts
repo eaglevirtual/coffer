@@ -8,6 +8,7 @@ import {
 import { createHash, randomUUID } from 'node:crypto';
 import type { LocalAccount } from 'viem';
 import { APP_ENVIRONMENT, type AppEnvironment } from '../config/env.js';
+import { summarize } from '../treasury/buckets.js';
 import {
   appendCfoLog,
   cfoLogSigner,
@@ -165,6 +166,20 @@ export class PrismaAutomationStore implements AutomationStore, OnModuleDestroy {
     ).map(mapCfo);
   }
 
+  async latestWeeklyReport(organizationId: string) {
+    const report = await this.prisma.weeklyCfoReport.findFirst({
+      where: { organizationId },
+      orderBy: { weekStart: 'desc' },
+      select: { weekStart: true, payload: true, createdAt: true },
+    });
+    return (
+      report && {
+        ...report,
+        weekStart: report.weekStart.toISOString().slice(0, 10),
+      }
+    );
+  }
+
   async cfoLog(organizationId: string) {
     // ponytail: whole log in one read; page by sequence once a business has thousands of entries.
     const rows = await this.prisma.cfoLogEntry.findMany({
@@ -177,8 +192,16 @@ export class PrismaAutomationStore implements AutomationStore, OnModuleDestroy {
     );
   }
 
+  async operatingBalance(organizationId: string, accountId: string) {
+    const account = await this.prisma.ledgerAccount.findFirst({
+      where: { id: accountId, organizationId, archivedAt: null },
+      include: { treasuryBuckets: true },
+    });
+    return account ? summarize(account, account.treasuryBuckets) : null;
+  }
+
   async forecastItems(organizationId: string) {
-    const [invoices, bills] = await Promise.all([
+    const [invoices, bills, vaultCash] = await Promise.all([
       this.prisma.invoice.findMany({
         where: { organizationId, status: 'ISSUED' },
         select: {
@@ -192,6 +215,11 @@ export class PrismaAutomationStore implements AutomationStore, OnModuleDestroy {
       this.prisma.vendorBill.findMany({
         where: { organizationId, status: { notIn: ['PAID', 'CANCELLED'] } },
         select: { id: true, assetId: true, amountAtomic: true, dueAt: true },
+      }),
+      // ponytail: VAULT_CASH only; add other cash accounts when a business has them.
+      this.prisma.ledgerAccount.findMany({
+        where: { organizationId, code: 'VAULT_CASH', archivedAt: null },
+        include: { treasuryBuckets: true },
       }),
     ]);
     return {
@@ -207,6 +235,15 @@ export class PrismaAutomationStore implements AutomationStore, OnModuleDestroy {
         amountAtomic: BigInt(row.amountAtomic.toFixed(0)),
         dueAt: row.dueAt,
       })),
+      cash: vaultCash.map((account) => {
+        const summary = summarize(account, account.treasuryBuckets);
+        return {
+          assetId: account.assetId,
+          openingAtomic:
+            BigInt(summary.postedAtomic) - BigInt(summary.reservedAtomic),
+          floorAtomic: BigInt(summary.bucketedAtomic),
+        };
+      }),
     };
   }
 
@@ -698,6 +735,7 @@ function mapPurchase(value: {
   requestDigest: string;
   failureCode: string | null;
   mockPaymentReference: string | null;
+  paymentTxHash: string | null;
   deliverable: Prisma.JsonValue | null;
   completedAt: Date | null;
   version: number;
@@ -712,6 +750,7 @@ function mapPurchase(value: {
     requestDigest: value.requestDigest,
     failureCode: value.failureCode,
     mockPaymentReference: value.mockPaymentReference,
+    paymentTxHash: value.paymentTxHash,
     deliverable: value.deliverable as Record<string, unknown> | null,
     completedAt: value.completedAt,
     version: value.version,

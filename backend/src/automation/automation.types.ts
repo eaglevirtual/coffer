@@ -1,4 +1,8 @@
-import type { CashForecast, ForecastItem } from './cash-forecast.js';
+import type {
+  CashForecast,
+  CashPosition,
+  ForecastItem,
+} from './cash-forecast.js';
 import type { CfoLogEntryData } from './cfo-log.js';
 
 export const AUTOMATION_STORE = Symbol('AUTOMATION_STORE');
@@ -18,6 +22,7 @@ export const automationErrorCodes = [
   'PURCHASE_DUPLICATE',
   'PURCHASE_BUDGET_EXCEEDED',
   'PURCHASE_NOT_EXECUTABLE',
+  'FLOAT_TOO_LOW',
 ] as const;
 
 export type AutomationErrorCode = (typeof automationErrorCodes)[number];
@@ -43,6 +48,12 @@ export type ScopedFinancialRecord = {
 export type CfoInferenceInput = {
   assetId: string;
   maximumAmountAtomic: string;
+  /**
+   * ADR-0030: totals only, so the model plans around the reserve. Absent for
+   * finance agent runs; their reservation is checked against buckets instead.
+   */
+  operatingAtomic?: string;
+  reserveFloorAtomic?: string;
   allowedCategories: string[];
   records: ScopedFinancialRecord[];
 };
@@ -126,6 +137,13 @@ export type VendorOffer = {
     documentCount: number;
     classificationProfile: 'standard' | 'financial';
     deliverable: 'classification-labels';
+    /** ADR-0031: present only for an x402 offer; what the payment is signed for. */
+    x402?: {
+      resource: string;
+      payTo: string;
+      asset: string;
+      maxTimeoutSeconds: number;
+    };
   };
   untrustedText?: string;
 };
@@ -164,10 +182,18 @@ export type PurchaseView = {
   agentId: string;
   offerId: string;
   financialProposalId: string | null;
-  status: 'CLAIMED' | 'AWAITING_APPROVAL' | 'COMPLETED' | 'DENIED' | 'FAILED';
+  status:
+    | 'CLAIMED'
+    | 'AWAITING_APPROVAL'
+    | 'PAYMENT_PENDING'
+    | 'COMPLETED'
+    | 'DENIED'
+    | 'FAILED';
   requestDigest: string;
   failureCode: string | null;
   mockPaymentReference: string | null;
+  /** ADR-0031: the finalized transfer that paid an x402 seller. */
+  paymentTxHash: string | null;
   deliverable: Record<string, unknown> | null;
   completedAt: Date | null;
   version: number;
@@ -211,10 +237,22 @@ export interface AutomationStore {
   ): Promise<CfoProposalView | null>;
   cfoProposals(organizationId: string): Promise<CfoProposalView[]>;
   cfoLog(organizationId: string): Promise<CfoLogEntryData[]>;
+  latestWeeklyReport(organizationId: string): Promise<{
+    weekStart: string;
+    payload: unknown;
+    createdAt: Date;
+  } | null>;
   /** Unpaid issued invoices and unpaid vendor bills of one business. */
-  forecastItems(
+  forecastItems(organizationId: string): Promise<{
+    invoices: ForecastItem[];
+    bills: ForecastItem[];
+    cash?: CashPosition[];
+  }>;
+  /** ADR-0030: what a cash account can still spend after its buckets; null if not this business's. */
+  operatingBalance(
     organizationId: string,
-  ): Promise<{ invoices: ForecastItem[]; bills: ForecastItem[] }>;
+    accountId: string,
+  ): Promise<{ operatingAtomic: string; reserveFloorAtomic: string } | null>;
   logForecast(input: {
     organizationId: string;
     actorUserId: string;

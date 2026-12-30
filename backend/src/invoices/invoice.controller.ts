@@ -186,6 +186,45 @@ export class InvoiceController {
     );
   }
 
+  @Post('draft-from-text')
+  @UseGuards(OrganizationPermissionGuard)
+  @RequireOrganizationPermission('invoice:write')
+  @ApiOperation({
+    summary:
+      'Draft invoice fields from one sentence; an unverified proposal that creates nothing (ADR-0029)',
+  })
+  @ApiParam({ name: 'orgId', type: String })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['text', 'currency'],
+      properties: {
+        text: { type: 'string', minLength: 1, maxLength: 500 },
+        currency: { type: 'string', minLength: 1, maxLength: 200 },
+      },
+    },
+  })
+  draftFromText(
+    @Req() request: AuthenticatedRequest,
+    @Param('orgId') organizationId: string,
+    @Body() body: unknown,
+  ) {
+    return this.execute(() =>
+      this.invoices.draftFromText(
+        organizationId,
+        requestPrincipal(request).userId,
+        z
+          .object({
+            text: z.string().trim().min(1).max(500),
+            currency: z.string().min(1).max(200),
+          })
+          .strict()
+          .parse(body),
+      ),
+    );
+  }
+
   @Get()
   @UseGuards(OrganizationPermissionGuard)
   @RequireOrganizationPermission('invoice:read')
@@ -212,6 +251,41 @@ export class InvoiceController {
     @Param('invoiceId') invoiceId: string,
   ) {
     return this.execute(() => this.invoices.get(organizationId, invoiceId));
+  }
+
+  @Get(':invoiceId/reminders')
+  @UseGuards(OrganizationPermissionGuard)
+  @RequireOrganizationPermission('invoice:read')
+  @ApiOperation({
+    summary:
+      'Reminders recorded for an invoice; channel "mock" means nothing was sent (ADR-0029)',
+  })
+  @ApiParam({ name: 'orgId', type: String })
+  @ApiParam({ name: 'invoiceId', type: String, format: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    schema: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['kind', 'recipientEmail', 'channel', 'sentAt'],
+        properties: {
+          kind: { type: 'string', enum: ['DUE_SOON', 'DUE_TODAY', 'OVERDUE'] },
+          recipientEmail: { type: 'string', format: 'email' },
+          channel: { type: 'string' },
+          sentAt: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+  })
+  reminders(
+    @Param('orgId') organizationId: string,
+    @Param('invoiceId') invoiceId: string,
+  ) {
+    return this.execute(() =>
+      this.invoices.reminders(organizationId, invoiceId),
+    );
   }
 
   @Patch(':invoiceId')

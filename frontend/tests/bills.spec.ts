@@ -363,6 +363,95 @@ test("adding a bill sends exact atomic units, the file's sha256 only, and an ide
   expect(sent?.key).toMatch(/^[0-9a-f-]{36}$/);
 });
 
+// ADR-0028: the AI only fills the form; a person still books it through the normal route.
+test("reading a bill photo fills the form, shows the checks, and books nothing by itself", async ({
+  page,
+}) => {
+  await authenticated(page, "FINANCE_ADMIN");
+  await vault(page);
+  let intakeContentType: string | null = null;
+  let booked: unknown;
+  await page.route(
+    `**/api/coffer/v1/orgs/${orgId}/vault/bills/intake`,
+    async (route) => {
+      intakeContentType = await route.request().headerValue("content-type");
+      await route.fulfill({
+        status: 201,
+        json: {
+          documentSha256:
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          extracted: {
+            vendorRef: "Acme Trays",
+            payeeAddress: supplier,
+            amountAtomic: "1234500001",
+            dueAt: "2026-12-31T00:00:00.000Z",
+            invoiceNumber: "A-77",
+          },
+          flags: ["PAYEE_ADDRESS_CHANGED", "UNUSUAL_AMOUNT"],
+          provider: "mock",
+          model: "mock-bill-reader-v1",
+          attestationStatus: "NOT_REQUESTED",
+          logSequence: 4,
+        },
+      });
+    },
+  );
+  await page.route(
+    `**/api/coffer/v1/orgs/${orgId}/vault/bills`,
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      booked = route.request().postDataJSON();
+      await route.fulfill({
+        status: 201,
+        json: {
+          bill: { ...proposedBill, status: "HELD", routeReasons: [] },
+          replayed: false,
+        },
+      });
+    },
+  );
+  await page.goto("/bills");
+  await page.getByLabel("Supplier invoice").setInputFiles({
+    name: "bill.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("abc"),
+  });
+  await page.getByRole("button", { name: "Read the photo with AI" }).click();
+  await expect(page.getByLabel("Amount (USDC)")).toHaveValue("1234.500001");
+  await expect(page.getByLabel("Supplier", { exact: true })).toHaveValue(
+    "Acme Trays",
+  );
+  await expect(page.getByLabel("Due date")).toHaveValue("2026-12-31");
+  const checks = page.getByRole("status", { name: "AI reading checks" });
+  await expect(checks).toContainText("AI suggestion, not verified.");
+  await expect(checks).toContainText("Payout address differs");
+  await expect(checks).toContainText("More than 3 times");
+  expect(intakeContentType).toMatch(/^multipart\/form-data; boundary=/);
+  expect(booked).toBeUndefined();
+
+  // An AI-read address cannot be sent until a person says they checked it.
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await expect(
+    page.getByText("Confirm you checked the AI-read payout address"),
+  ).toBeVisible();
+  expect(booked).toBeUndefined();
+  await page
+    .getByLabel(
+      "I checked every character of this payout address against the bill",
+    )
+    .check();
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await expect(page.getByText("Held:")).toBeVisible();
+  expect(booked).toEqual({
+    vendorRef: "Acme Trays",
+    address: supplier,
+    amountAtomic: "1234500001",
+    documentSha256:
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    dueAt: "2026-12-31T00:00:00.000Z",
+  });
+});
+
 test("an owner without a vault is offered to create one; others are told to wait for the owner", async ({
   page,
 }) => {
@@ -384,4 +473,106 @@ test("a server without Celo configured says so instead of offering wallet action
   await expect(
     page.getByRole("button", { name: "Create vault from my wallet" }),
   ).toHaveCount(0);
+});
+
+// ADR-0032: the naira on-ramp shows today's cap, quotes before ordering, and says when it is a mock.
+test("the owner quotes naira into the vault and sees the deposit instructions", async ({
+  page,
+}) => {
+  await authenticated(page, "OWNER");
+  await vault(page);
+  const vaultAddress = `0x${"a".repeat(40)}`;
+  const order = (status: string) => ({
+    id: "4b8e3f8e-2a52-4c4f-9a39-2f0c1d9b8a11",
+    provider: "mock",
+    status,
+    fiatCurrency: "NGN",
+    fiatAmountMinor: "10000000",
+    usdcAtomic: "61875000",
+    destination: vaultAddress,
+    quoteExpiresAt: "2026-12-15T12:10:00.000Z",
+    confirmedAt: status === "QUOTED" ? null : "2026-12-15T12:01:00.000Z",
+    instructions:
+      status === "QUOTED"
+        ? null
+        : {
+            bank: "Mock Bank (no money moves)",
+            accountNumber: "0000000000",
+            reference: "4B8E3F8E",
+          },
+    txHash: null,
+    failureCode: null,
+  });
+  let ordered = false;
+  let quoteBody: unknown;
+  await page.route(
+    `**/api/coffer/v1/orgs/${orgId}/vault/ramp/orders`,
+    (route) => {
+      if (route.request().method() === "POST") {
+        ordered = true;
+        return route.fulfill({ status: 201, json: order("AWAITING_FIAT") });
+      }
+      return route.fulfill({
+        status: 200,
+        json: {
+          provider: "mock",
+          dailyCapAtomic: "1000000000",
+          usedTodayAtomic: ordered ? "61875000" : "0",
+          remainingTodayAtomic: ordered ? "938125000" : "1000000000",
+          orders: ordered ? [order("AWAITING_FIAT")] : [],
+        },
+      });
+    },
+  );
+  await page.route(
+    `**/api/coffer/v1/orgs/${orgId}/vault/ramp/quotes`,
+    (route) => {
+      quoteBody = route.request().postDataJSON();
+      return route.fulfill({ status: 201, json: order("QUOTED") });
+    },
+  );
+  await page.goto("/bills");
+  await expect(page.getByText("mock: no money moves")).toBeVisible();
+  await expect(page.getByTestId("ramp-remaining")).toContainText(
+    "1,000 USDC of 1,000 USDC",
+  );
+  await page.getByLabel("Amount (NGN)").fill("100000");
+  await page.getByRole("button", { name: "Get quote" }).click();
+  // Naira goes to the API as exact kobo, never as a float.
+  expect(quoteBody).toEqual({
+    fiatCurrency: "NGN",
+    fiatAmountMinor: "10000000",
+  });
+  await expect(page.getByTestId("ramp-quote")).toContainText("61.875 USDC");
+  await page.getByRole("button", { name: "Confirm order" }).click();
+  await expect(page.getByTestId("ramp-order")).toContainText(
+    "reference 4B8E3F8E",
+  );
+  await expect(page.getByTestId("ramp-remaining")).toContainText(
+    "938.125 USDC",
+  );
+});
+
+test("the naira panel stays hidden while the on-ramp is off", async ({
+  page,
+}) => {
+  await authenticated(page, "OWNER");
+  await vault(page);
+  await page.route(
+    `**/api/coffer/v1/orgs/${orgId}/vault/ramp/orders`,
+    (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          provider: "off",
+          dailyCapAtomic: "1000000000",
+          usedTodayAtomic: "0",
+          remainingTodayAtomic: "1000000000",
+          orders: [],
+        },
+      }),
+  );
+  await page.goto("/bills");
+  await expect(page.getByText("Needs your approval")).toBeVisible();
+  await expect(page.getByLabel("Add funds in naira")).toHaveCount(0);
 });

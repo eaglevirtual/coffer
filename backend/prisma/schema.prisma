@@ -132,6 +132,7 @@ enum AgentStatus {
 enum AgentPurchaseStatus {
   CLAIMED
   AWAITING_APPROVAL
+  PAYMENT_PENDING
   COMPLETED
   DENIED
   FAILED
@@ -202,11 +203,14 @@ model Organization {
   payVaultBinding        PayVaultBinding?
   vaultAgent             VaultAgent?
   gasTopUps              GasTopUp[]
+  rampOrders             RampOrder[]
   screeningFindings      ScreeningFinding[]
   cfoLogEntries          CfoLogEntry[]
   payees                 Payee[]
   vendorBills            VendorBill[]
   vaultInvoices          VaultInvoice[]
+  invoiceReminders       InvoiceReminder[]
+  weeklyCfoReports       WeeklyCfoReport[]
 }
 
 model Membership {
@@ -299,6 +303,7 @@ model Invoice {
   quotes                 QuoteSnapshot[]
   financeAgentRuns       FinanceAgentRun[]
   vaultInvoice           VaultInvoice?
+  reminders              InvoiceReminder[]
 
   @@unique([id, organizationId])
   @@unique([organizationId, invoiceNumber])
@@ -726,10 +731,29 @@ model LedgerAccount {
   journalLines          JournalLine[]
   reservations          BalanceReservation[]
   cfoProposals          CfoAllocationProposal[] @relation("CfoSourceAccount")
+  treasuryBuckets       TreasuryBucket[]
 
   @@unique([organizationId, assetId, code])
   @@unique([id, organizationId, assetId])
   @@index([organizationId, assetId])
+}
+
+/// ADR-0030: money set aside on one cash account. Operating = posted - reserved - sum(buckets).
+model TreasuryBucket {
+  id              String        @id @default(uuid()) @db.Uuid
+  organizationId  String        @db.Uuid
+  assetId         String
+  accountId       String        @db.Uuid
+  code            String
+  name            String
+  amountAtomic    Decimal       @db.Decimal(78, 0)
+  updatedByUserId String        @db.Uuid
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  account         LedgerAccount @relation(fields: [accountId, organizationId, assetId], references: [id, organizationId, assetId], onDelete: Restrict)
+
+  @@unique([accountId, code])
+  @@index([organizationId])
 }
 
 model JournalTransaction {
@@ -1002,6 +1026,8 @@ model AgentPurchase {
   requestDigest        String
   failureCode          String?
   mockPaymentReference String?
+  /// ADR-0031: the finalized USDC transfer that paid an x402 seller.
+  paymentTxHash        String?
   deliverable          Json?
   completedAt          DateTime?
   version              Int                 @default(1)
@@ -1012,10 +1038,49 @@ model AgentPurchase {
   offer                ServiceOffer        @relation(fields: [offerId, organizationId], references: [id, organizationId], onDelete: Restrict)
   financialProposal    FinancialProposal?  @relation(fields: [financialProposalId], references: [id], onDelete: Restrict)
   financeAgentRun      FinanceAgentRun?
+  x402Payments         X402Payment[]
 
   @@unique([id, organizationId])
   @@unique([offerId, organizationId])
   @@index([organizationId, status, createdAt])
+}
+
+enum X402PaymentState {
+  SENT
+  SETTLEMENT_CLAIMED
+  SETTLED
+  DECLINED
+  UNKNOWN
+  EXPIRED
+  MISMATCH
+}
+
+/// ADR-0031: one signed EIP-3009 authorization, recorded before it is sent and never resent.
+model X402Payment {
+  id              String           @id @default(uuid()) @db.Uuid
+  organizationId  String           @db.Uuid
+  purchaseId      String           @db.Uuid
+  attempt         Int
+  payer           String
+  payTo           String
+  asset           String
+  amountAtomic    Decimal          @db.Decimal(78, 0)
+  nonce           String           @unique
+  validBefore     DateTime
+  fromBlock       Decimal          @db.Decimal(78, 0)
+  authorization   Json
+  signatureDigest String
+  state           X402PaymentState @default(SENT)
+  claimedTxHash   String?
+  settledTxHash   String?
+  deliverable     Json?
+  failureCode     String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  purchase        AgentPurchase    @relation(fields: [purchaseId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([purchaseId, attempt])
+  @@index([state, validBefore])
 }
 
 model ProposalApproval {
@@ -1241,6 +1306,10 @@ enum CfoLogKind {
   DECISION
   AGENT_DECISION
   FORECAST
+  BILL_INTAKE
+  INVOICE_DRAFT
+  WEEKLY_REPORT
+  TREASURY_BUCKET
 }
 
 /// ADR-0027: signed, hash-chained AI CFO decision log. Append-only (trigger).
@@ -1260,4 +1329,79 @@ model CfoLogEntry {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 
   @@unique([organizationId, sequence])
+}
+
+enum InvoiceReminderKind {
+  DUE_SOON
+  DUE_TODAY
+  OVERDUE
+}
+
+/// ADR-0029: one row per reminder; the unique key keeps each kind to at most one per invoice.
+model InvoiceReminder {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @db.Uuid
+  invoiceId      String              @db.Uuid
+  kind           InvoiceReminderKind
+  recipientEmail String
+  /// "mock" until an email provider is approved: nothing was sent.
+  channel        String
+  sentAt         DateTime            @default(now())
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invoice        Invoice             @relation(fields: [invoiceId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@unique([invoiceId, kind])
+  @@index([organizationId, sentAt])
+}
+
+/// ADR-0029: one Monday CFO report per business per week; the payload is also signed into the CFO log.
+model WeeklyCfoReport {
+  id             String       @id @default(uuid()) @db.Uuid
+  organizationId String       @db.Uuid
+  weekStart      DateTime     @db.Date
+  payload        Json
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, weekStart])
+}
+
+/// ADR-0032: a fiat on-ramp quote (QUOTED) and, once confirmed, its order. Never written to the ledger:
+/// the vault cash sync books the USDC when it lands in the vault.
+model RampOrder {
+  id              String          @id @default(uuid()) @db.Uuid
+  organizationId  String          @db.Uuid
+  provider        String
+  providerOrderId String?
+  fiatCurrency    String
+  /// Kobo for NGN.
+  fiatAmountMinor Decimal         @db.Decimal(78, 0)
+  usdcAtomic      Decimal         @db.Decimal(78, 0)
+  /// The bound pay vault, read server-side.
+  destination     String
+  quoteExpiresAt  DateTime
+  confirmedAt     DateTime?
+  instructions    Json?
+  status          RampOrderStatus @default(QUOTED)
+  /// Unique, so one transfer can never prove two orders.
+  txHash          String?         @unique
+  failureCode     String?
+  createdByUserId String          @db.Uuid
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, providerOrderId])
+  @@index([organizationId, confirmedAt])
+  @@index([confirmedAt])
+}
+
+enum RampOrderStatus {
+  QUOTED
+  AWAITING_FIAT
+  PROCESSING
+  DELIVERED
+  FAILED
+  EXPIRED
+  MISMATCH
 }

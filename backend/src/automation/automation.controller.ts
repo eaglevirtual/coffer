@@ -216,6 +216,37 @@ export class AutomationController {
     @Inject(AutomationService) private readonly automation: AutomationService,
   ) {}
 
+  @Get('ai/cfo/reports/latest')
+  @RequireOrganizationPermission('ai:cfo:read')
+  @ApiOperation({
+    summary:
+      'The latest Monday CFO report, also signed into the CFO log (ADR-0029)',
+  })
+  @ApiResponse({
+    status: 200,
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['report'],
+      properties: {
+        report: {
+          type: 'object',
+          nullable: true,
+          additionalProperties: false,
+          required: ['weekStart', 'payload', 'createdAt'],
+          properties: {
+            weekStart: { type: 'string', format: 'date' },
+            payload: { type: 'object' },
+            createdAt: { type: 'string', format: 'date-time' },
+          },
+        },
+      },
+    },
+  })
+  async latestReport(@Param('orgId') organizationId: string) {
+    return { report: await this.automation.latestWeeklyReport(organizationId) };
+  }
+
   @Post('ai/cfo/proposals')
   @RequireOrganizationPermission('ai:cfo:create')
   @ApiHeader(csrfHeader)
@@ -350,6 +381,29 @@ export class AutomationController {
   })
   agents(@Param('orgId') organizationId: string) {
     return this.automation.agents(organizationId);
+  }
+
+  @Get('agent-wallet')
+  @RequireOrganizationPermission('agent:read')
+  @ApiOperation({
+    summary: 'Read the agent wallet that pays x402 sellers and its USDC float',
+  })
+  @ApiResponse({
+    status: 200,
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['vendor', 'address', 'asset', 'balanceAtomic'],
+      properties: {
+        vendor: { type: 'string', enum: ['mock', 'x402'] },
+        address: { type: 'string', nullable: true },
+        asset: { type: 'string', nullable: true },
+        balanceAtomic: { type: 'string', nullable: true },
+      },
+    },
+  })
+  agentWallet(@Param('orgId') organizationId: string) {
+    return this.automation.agentWallet(organizationId);
   }
 
   @Get('agent-workspace')
@@ -533,7 +587,8 @@ export class AutomationController {
         if (
           error.code === 'PURCHASE_DUPLICATE' ||
           error.code === 'OFFER_EXPIRED' ||
-          error.code === 'PURCHASE_NOT_EXECUTABLE'
+          error.code === 'PURCHASE_NOT_EXECUTABLE' ||
+          error.code === 'FLOAT_TOO_LOW'
         ) {
           throw new ConflictException();
         }
